@@ -1,10 +1,14 @@
+
+from datetime import datetime, timezone
+
 import pandas as pd
-from datetime import datetime
 
 
+# generate recommendations based on cleaning policies
 def generate_cleaning_recommendations(
     df: pd.DataFrame,
-    issues: list
+    issues: list,
+    policies: dict
 ) -> list:
 
     recommendations = []
@@ -21,33 +25,36 @@ def generate_cleaning_recommendations(
             "status": "pending"
         }
 
+        column_policy = policies.get(column, {})
+
+        # missing value recommendations
         if issue_type == "missing_values":
 
-            series = df[column]
+            action = column_policy.get(
+                "missing_action",
+                "manual_review"
+            )
 
-            if pd.api.types.is_numeric_dtype(series):
+            recommendation["suggested_action"] = action
 
-                recommendation["suggested_action"] = (
-                    "fill_with_median"
-                )
+            if action == "fill_with_median":
 
                 recommendation["reason"] = (
-                    "The column is numeric. "
-                    "Median imputation is safer "
-                    "when outliers may exist."
+                    "The cleaning policy permits "
+                    "median imputation for this column."
+                )
+
+            elif action == "fill_with_mode":
+
+                recommendation["reason"] = (
+                    "The cleaning policy permits "
+                    "mode imputation for this column."
                 )
 
             else:
 
-                recommendation["suggested_action"] = (
-                    "fill_with_mode"
-                )
-
                 recommendation["reason"] = (
-                    "The column is categorical "
-                    "or text-based. Filling with "
-                    "the most frequent value is "
-                    "a simple baseline."
+                    "Missing values require manual review."
                 )
 
         elif issue_type == "duplicate_values":
@@ -57,9 +64,7 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "This column is expected to be unique. "
-                "Duplicate records should be reviewed "
-                "before removal."
+                "Duplicate identifiers require review."
             )
 
         elif issue_type == "duplicate_rows":
@@ -69,8 +74,7 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "The dataset contains completely "
-                "duplicated rows."
+                "The dataset contains identical rows."
             )
 
         elif issue_type in [
@@ -83,9 +87,7 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "The values violate the expected "
-                "business range and should be reviewed "
-                "before correction."
+                "Values violate the permitted range."
             )
 
         elif issue_type == "invalid_type":
@@ -95,8 +97,7 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "Some values do not match the "
-                "expected data type."
+                "Values do not match the expected type."
             )
 
         elif issue_type == "invalid_date":
@@ -106,8 +107,7 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "Some values could not be parsed "
-                "as valid dates."
+                "Invalid dates require investigation."
             )
 
         elif issue_type == "invalid_category":
@@ -117,8 +117,7 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "Some values do not match the "
-                "approved category list."
+                "Values do not match approved categories."
             )
 
         elif issue_type == "invalid_format":
@@ -128,8 +127,7 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "Some values do not match the "
-                "required format."
+                "Values violate the required format."
             )
 
         else:
@@ -139,167 +137,196 @@ def generate_cleaning_recommendations(
             )
 
             recommendation["reason"] = (
-                "No automatic recommendation "
-                "is defined for this issue."
+                "No automatic action is defined."
             )
 
-        recommendations.append(
-            recommendation
-        )
+        recommendations.append(recommendation)
 
     return recommendations
-from datetime import datetime
 
 
-def apply_cleaning_action(
-    df,
-    recommendation
-):
+# review and approve or reject a recommendation
+def review_recommendation(
+    recommendation: dict,
+    approved: bool
+) -> dict:
 
-    cleaned_df = df.copy()
+    if recommendation["status"] != "pending":
 
-    action = recommendation[
-        "suggested_action"
-    ]
-
-    column = recommendation[
-        "column"
-    ]
-
-    audit_entry = {
-        "timestamp": datetime.now().isoformat(),
-        "issue_type": recommendation[
-            "issue_type"
-        ],
-        "column": column,
-        "action": action,
-        "status": "applied"
-    }
-
-    # -----------------------------------
-    # fill numeric missing values
-    # -----------------------------------
-
-    if action == "fill_with_median":
-
-        median_value = (
-            cleaned_df[column]
-            .median()
+        raise ValueError(
+            "Only pending recommendations can be reviewed."
         )
 
-        missing_before = int(
-            cleaned_df[column]
-            .isna()
-            .sum()
-        )
+    reviewed = recommendation.copy()
 
-        cleaned_df[column] = (
-            cleaned_df[column]
-            .fillna(median_value)
-        )
+    if approved:
 
-        audit_entry[
-            "details"
-        ] = (
-            f"Filled {missing_before} missing values "
-            f"with median {median_value}"
-        )
-
-    # -----------------------------------
-    # fill categorical missing values
-    # -----------------------------------
-
-    elif action == "fill_with_mode":
-
-        mode_values = (
-            cleaned_df[column]
-            .mode()
-        )
-
-        if len(mode_values) > 0:
-
-            mode_value = (
-                mode_values.iloc[0]
-            )
-
-            missing_before = int(
-                cleaned_df[column]
-                .isna()
-                .sum()
-            )
-
-            cleaned_df[column] = (
-                cleaned_df[column]
-                .fillna(mode_value)
-            )
-
-            audit_entry[
-                "details"
-            ] = (
-                f"Filled {missing_before} missing values "
-                f"with mode '{mode_value}'"
-            )
-
-        else:
-
-            audit_entry[
-                "status"
-            ] = "not_applied"
-
-            audit_entry[
-                "details"
-            ] = (
-                "No mode value was available"
-            )
-
-    # -----------------------------------
-    # remove fully duplicated rows
-    # -----------------------------------
-
-    elif action == "remove_duplicate_rows":
-
-        rows_before = len(
-            cleaned_df
-        )
-
-        cleaned_df = (
-            cleaned_df
-            .drop_duplicates()
-            .copy()
-        )
-
-        rows_after = len(
-            cleaned_df
-        )
-
-        removed_rows = (
-            rows_before
-            -
-            rows_after
-        )
-
-        audit_entry[
-            "details"
-        ] = (
-            f"Removed {removed_rows} "
-            f"duplicate rows"
-        )
-
-    # -----------------------------------
-    # actions needing manual review
-    # -----------------------------------
+        reviewed["status"] = "approved"
 
     else:
 
-        audit_entry[
-            "status"
-        ] = "manual_review_required"
+        reviewed["status"] = "rejected"
 
-        audit_entry[
-            "details"
-        ] = (
-            "This action is not applied "
-            "automatically"
+    reviewed["reviewed_at"] = (
+        datetime.now(timezone.utc).isoformat()
+    )
+
+    return reviewed
+
+
+# execute approved cleaning actions
+def apply_cleaning_action(
+    df: pd.DataFrame,
+    recommendation: dict
+) -> tuple:
+
+    if recommendation.get("status") != "approved":
+
+        raise ValueError(
+            "Cleaning action must be approved first."
+        )
+
+    cleaned_df = df.copy()
+
+    action = recommendation["suggested_action"]
+    column = recommendation["column"]
+
+    audit_entry = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "issue_type": recommendation["issue_type"],
+        "column": column,
+        "action": action,
+        "status": "not_applied",
+        "affected_count": 0
+    }
+
+    # fill numeric missing values
+    if action == "fill_with_median":
+
+        if not pd.api.types.is_numeric_dtype(
+            cleaned_df[column]
+        ):
+
+            audit_entry["details"] = (
+                "Median imputation requires numeric data."
+            )
+
+            return cleaned_df, audit_entry
+
+        median_value = cleaned_df[column].median()
+
+        if pd.isna(median_value):
+
+            audit_entry["details"] = (
+                "No valid median is available."
+            )
+
+            return cleaned_df, audit_entry
+
+        missing_before = int(
+            cleaned_df[column].isna().sum()
+        )
+
+        # avoid incompatible integer dtype when median is fractional
+        if (
+            pd.api.types.is_integer_dtype(cleaned_df[column])
+            and median_value % 1 != 0
+        ):
+
+            cleaned_df[column] = (
+                cleaned_df[column].astype("float64")
+            )
+
+        cleaned_df[column] = (
+            cleaned_df[column].fillna(median_value)
+        )
+
+        missing_after = int(
+            cleaned_df[column].isna().sum()
+        )
+
+        filled_count = missing_before - missing_after
+
+        audit_entry["affected_count"] = filled_count
+
+        if filled_count > 0:
+            audit_entry["status"] = "applied"
+
+        audit_entry["details"] = (
+            f"Filled {filled_count} missing values "
+            f"using median imputation."
+        )
+
+    # fill categorical missing values
+    elif action == "fill_with_mode":
+
+        mode_values = cleaned_df[column].mode()
+
+        if mode_values.empty:
+
+            audit_entry["details"] = (
+                "No mode value was available."
+            )
+
+            return cleaned_df, audit_entry
+
+        mode_value = mode_values.iloc[0]
+
+        missing_before = int(
+            cleaned_df[column].isna().sum()
+        )
+
+        cleaned_df[column] = (
+            cleaned_df[column].fillna(mode_value)
+        )
+
+        missing_after = int(
+            cleaned_df[column].isna().sum()
+        )
+
+        filled_count = missing_before - missing_after
+
+        audit_entry["affected_count"] = filled_count
+
+        if filled_count > 0:
+            audit_entry["status"] = "applied"
+
+        audit_entry["details"] = (
+            f"Filled {filled_count} missing values "
+            f"using mode imputation."
+        )
+
+    # remove identical duplicate rows
+    elif action == "remove_duplicate_rows":
+
+        rows_before = len(cleaned_df)
+
+        cleaned_df = (
+            cleaned_df.drop_duplicates().copy()
+        )
+
+        rows_after = len(cleaned_df)
+
+        removed_rows = rows_before - rows_after
+
+        audit_entry["affected_count"] = removed_rows
+
+        if removed_rows > 0:
+            audit_entry["status"] = "applied"
+
+        audit_entry["details"] = (
+            f"Removed {removed_rows} duplicate rows."
+        )
+
+    # actions that require manual review
+    else:
+
+        audit_entry["status"] = (
+            "manual_review_required"
+        )
+
+        audit_entry["details"] = (
+            "This action is not applied automatically."
         )
 
     return cleaned_df, audit_entry
